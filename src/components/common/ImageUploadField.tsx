@@ -5,11 +5,14 @@ const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_EXT_REGEX = /\.(jpe?g|png|webp)$/i;
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
 
+export type UploadFolder = 'products' | 'categories' | 'avatars' | 'reviews';
+
 interface SingleImageUploadProps {
   multiple?: false;
   label: string;
   value?: string;
   onChange: (dataUrl: string) => void;
+  uploadFolder?: UploadFolder;
   helperText?: string;
   previewShape?: 'square' | 'circle';
 }
@@ -19,6 +22,7 @@ interface MultiImageUploadProps {
   label: string;
   values: string[];
   onChange: (dataUrls: string[]) => void;
+  uploadFolder?: UploadFolder;
   maxFiles?: number;
   helperText?: string;
 }

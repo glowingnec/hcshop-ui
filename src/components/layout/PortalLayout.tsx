@@ -5,7 +5,6 @@ import {
   Boxes,
   Check,
   ClipboardList,
-  HelpCircle,
   LogOut,
   MessageSquare,
   Package,
@@ -119,7 +118,6 @@ export const PortalLayout: React.FC = () => {
       to: '/portal/vouchers',
       label: 'Khuyến mãi',
       icon: TicketPercent,
-      isNew: true,
       roles: ['QuanLy'],
     },
     {
@@ -270,7 +268,7 @@ export const PortalLayout: React.FC = () => {
                   className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-zinc-100 text-zinc-700 text-left"
                 >
                   <Store className="w-4 h-4 text-zinc-400" />
-                  <span>Về trang Cửa hàng (/)</span>
+                  <span>Trang bán hàng</span>
                 </button>
                 {IS_DEMO_MODE && (
                   <button
@@ -284,6 +282,18 @@ export const PortalLayout: React.FC = () => {
                     <span>Khôi phục dữ liệu mẫu</span>
                   </button>
                 )}
+                <div className="my-1.5 border-t border-zinc-100" />
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    logoutUser();
+                    navigate('/auth');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Đăng xuất</span>
+                </button>
               </div>
             )}
           </div>
@@ -332,13 +342,13 @@ export const PortalLayout: React.FC = () => {
             onClick={() => navigate('/')}
             className="w-full flex items-center gap-3 px-3.5 py-2 rounded-full text-xs font-medium text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900 transition-colors"
           >
-            <HelpCircle className="w-4 h-4 text-zinc-500 stroke-[1.75]" />
+            <Store className="w-4 h-4 text-zinc-500 stroke-[1.75]" />
             <span>Trang bán hàng</span>
           </button>
           <button
             onClick={() => {
               logoutUser();
-              navigate('/');
+              navigate('/auth');
             }}
             className="w-full flex items-center gap-3 px-3.5 py-2 rounded-full text-xs font-medium text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900 transition-colors"
           >

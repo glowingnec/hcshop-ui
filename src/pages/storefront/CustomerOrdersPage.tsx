@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState, useMemo } from 'react';
+import { Link, Navigate } from 'react-router-dom';
 import {
   Package,
   Search,
@@ -51,6 +51,7 @@ export const CustomerOrdersPage: React.FC = () => {
     currentUser,
     orders,
     reviews,
+    loadOrderDetail,
     cancelCustomerOrder,
     submitReview,
   } = useApp();
@@ -63,12 +64,20 @@ export const CustomerOrdersPage: React.FC = () => {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
+  useEffect(() => {
+    if (selectedOrderId) {
+      void loadOrderDetail(selectedOrderId);
+    }
+  }, [selectedOrderId, loadOrderDetail]);
+
   const pageSize = 6;
 
   // Cancel Order Modal state (UC-41)
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
   const [selectedReason, setSelectedReason] = useState(CANCEL_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Quick Review Modal state (UC-53 / UC-54, ISS-03, ISS-09, MAJ-06)
   const [reviewingItem, setReviewingItem] = useState<{
@@ -80,6 +89,8 @@ export const CustomerOrdersPage: React.FC = () => {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewImages, setReviewImages] = useState<string[]>([]);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   const dateRangeError =
     orderDateFrom && orderDateTo && orderDateFrom > orderDateTo
@@ -148,16 +159,37 @@ export const CustomerOrdersPage: React.FC = () => {
     );
   }
 
-  const handleConfirmCancel = (e: React.FormEvent) => {
+  if (currentUser.role !== 'KhachHang') {
+    return (
+      <Navigate
+        to={currentUser.role === 'NhanVien' ? '/portal/orders' : '/portal'}
+        replace
+      />
+    );
+  }
+
+  const handleConfirmCancel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cancellingOrder) return;
+    if (!cancellingOrder || isCancelling) return;
     const finalReason =
       selectedReason === 'Lý do khác' ? customReason.trim() : selectedReason;
-    const res = cancelCustomerOrder(cancellingOrder.id, finalReason);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setCancellingOrder(null);
-      setCustomReason('');
+    if (finalReason.length < 3) {
+      setCancelError('Vui lòng nhập lý do hủy đơn tối thiểu 3 ký tự.');
+      return;
+    }
+    setCancelError(null);
+    setIsCancelling(true);
+    try {
+      const res = await cancelCustomerOrder(cancellingOrder.id, finalReason);
+      if (res.ok) {
+        setFeedback({ ok: true, text: res.message });
+        setCancellingOrder(null);
+        setCustomReason('');
+      } else {
+        setCancelError(res.message);
+      }
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -175,25 +207,39 @@ export const CustomerOrdersPage: React.FC = () => {
         r.productId === item.productId &&
         r.userId === currentUser.id
     );
+    setReviewError(null);
     setReviewingItem({ orderId, ...item });
     setReviewRating(existing ? existing.rating : 5);
     setReviewComment(existing ? existing.comment : '');
     setReviewImages(existing?.images || []);
   };
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reviewingItem) return;
-    const res = submitReview(
-      reviewingItem.productId,
-      reviewRating,
-      reviewComment,
-      reviewImages,
-      reviewingItem.orderId
-    );
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setReviewingItem(null);
+    if (!reviewingItem || isSubmittingReview) return;
+    if (!reviewComment.trim()) {
+      setReviewError('Vui lòng nhập nhận xét chi tiết.');
+      return;
+    }
+
+    setReviewError(null);
+    setIsSubmittingReview(true);
+    try {
+      const res = await submitReview(
+        reviewingItem.productId,
+        reviewRating,
+        reviewComment,
+        reviewImages,
+        reviewingItem.orderId
+      );
+      if (res.ok) {
+        setFeedback({ ok: true, text: res.message });
+        setReviewingItem(null);
+      } else {
+        setReviewError(res.message);
+      }
+    } finally {
+      setIsSubmittingReview(false);
     }
   };
 
@@ -702,6 +748,13 @@ export const CustomerOrdersPage: React.FC = () => {
               </button>
             </div>
 
+            {cancelError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{cancelError}</span>
+              </div>
+            )}
+
             <p className="text-[12px] text-zinc-600 bg-amber-50/80 border border-amber-200/70 p-3 rounded-2xl">
               Khi hủy đơn, hệ thống sẽ <strong>tự động hoàn lại số lượng tồn kho</strong> của các sản phẩm và <strong>hoàn lại lượt sử dụng mã giảm giá</strong> (nếu có).
             </p>
@@ -746,9 +799,10 @@ export const CustomerOrdersPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold"
+                disabled={isCancelling}
+                className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold disabled:opacity-50"
               >
-                Xác nhận hủy đơn
+                {isCancelling ? 'Đang hủy đơn...' : 'Xác nhận hủy đơn'}
               </button>
             </div>
           </form>
@@ -774,6 +828,13 @@ export const CustomerOrdersPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {reviewError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{reviewError}</span>
+              </div>
+            )}
 
             <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#f8f9fa] border border-zinc-200/60">
               <img
@@ -830,11 +891,12 @@ export const CustomerOrdersPage: React.FC = () => {
 
             <ImageUploadField
               multiple
+              uploadFolder="reviews"
               label="Hình ảnh thực tế (tùy chọn)"
               values={reviewImages}
               onChange={setReviewImages}
-              maxFiles={4}
-              helperText="Tối đa 4 ảnh (.JPG, .PNG, .WEBP, mỗi ảnh ≤ 5MB)"
+              maxFiles={1}
+              helperText="Tối đa 1 ảnh (.JPG, .PNG, .WEBP, ≤ 5MB)"
             />
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -847,9 +909,10 @@ export const CustomerOrdersPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-[12px] font-semibold"
+                disabled={isSubmittingReview}
+                className="px-5 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-[12px] font-semibold disabled:opacity-50"
               >
-                Gửi đánh giá
+                {isSubmittingReview ? 'Đang gửi...' : 'Gửi đánh giá'}
               </button>
             </div>
           </form>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -30,6 +30,7 @@ import {
 } from '../../utils/formatters';
 
 type GranularityKey = 'Ngay' | 'Tuan' | 'Thang' | 'Nam';
+type PrintReportType = 'tong-quan' | 'doanh-thu' | 'ban-chay' | 'ton-lau';
 
 const GRANULARITY_LABELS: Record<GranularityKey, string> = {
   Ngay: 'Ngày',
@@ -38,66 +39,89 @@ const GRANULARITY_LABELS: Record<GranularityKey, string> = {
   Nam: 'Năm',
 };
 
-function getIsoWeekKey(date: Date): { key: string; label: string } {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  const dayNum = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  const yyyy = d.getUTCFullYear();
-  const ww = String(weekNo).padStart(2, '0');
-  return { key: `${yyyy}-W${ww}`, label: `W${ww}/${String(yyyy).slice(-2)}` };
-}
-
-const ALL_STATUSES: OrderStatus[] = [
-  'ChoXacNhan',
-  'DaXacNhan',
-  'DangChuanBi',
-  'DangGiao',
-  'HoanThanh',
-  'DaHuy',
+const PRINT_REPORT_OPTIONS: {
+  id: PrintReportType;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    id: 'tong-quan',
+    label: 'Báo cáo tổng quan',
+    desc: 'Doanh thu, tổng đơn, hoàn thành, đã hủy, khách hàng mới và sản phẩm sắp hết hàng',
+  },
+  {
+    id: 'doanh-thu',
+    label: 'Báo cáo doanh thu theo kỳ',
+    desc: 'Bảng doanh thu và số đơn hoàn thành theo đơn vị Ngày / Tuần / Tháng / Năm đang chọn',
+  },
+  {
+    id: 'ban-chay',
+    label: 'Báo cáo sản phẩm bán chạy',
+    desc: 'Bảng xếp hạng Top N sản phẩm theo số lượng bán và doanh thu trong kỳ',
+  },
+  {
+    id: 'ton-lau',
+    label: 'Báo cáo hàng tồn kho lâu',
+    desc: 'Danh sách sản phẩm chưa phát sinh bán từ 30 / 60 / 90 ngày trở lên',
+  },
 ];
 
-function computeDefault30DayRange(orders: { createdAt: string }[]): {
-  start: string;
-  end: string;
-} {
-  const nowMs = Date.now();
-  const twentyNineDaysMs = 29 * 24 * 60 * 60 * 1000;
-  const hasOrderInRecent30Days = orders.some((o) => {
-    const t = new Date(o.createdAt).getTime();
-    return Number.isFinite(t) && t >= nowMs - twentyNineDaysMs && t <= nowMs;
-  });
-
-  let anchorMs = nowMs;
-  if (!hasOrderInRecent30Days && orders.length > 0) {
-    const latestMs = orders.reduce((max, o) => {
-      const t = new Date(o.createdAt).getTime();
-      return Number.isFinite(t) && t > max ? t : max;
-    }, 0);
-    if (latestMs > 0) anchorMs = latestMs;
-  }
-
+function computeDefault30DayRange(): { start: string; end: string } {
+  const now = new Date();
+  const start = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
   return {
-    start: new Date(anchorMs - twentyNineDaysMs).toISOString().slice(0, 10),
-    end: new Date(anchorMs).toISOString().slice(0, 10),
+    start: start.toISOString().slice(0, 10),
+    end: now.toISOString().slice(0, 10),
   };
 }
 
+function getBucketKey(isoDate: string, granularity: GranularityKey): { key: string; label: string } {
+  const d = new Date(isoDate);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+
+  if (granularity === 'Ngay') {
+    return { key: `${year}-${month}-${day}`, label: `${day}/${month}` };
+  }
+  if (granularity === 'Tuan') {
+    const startOfYear = new Date(year, 0, 1);
+    const diffDays = Math.floor((d.getTime() - startOfYear.getTime()) / (24 * 60 * 60 * 1000));
+    const week = Math.floor((diffDays + startOfYear.getDay()) / 7) + 1;
+    const wk = String(week).padStart(2, '0');
+    return { key: `${year}-W${wk}`, label: `Tuần ${week}/${year}` };
+  }
+  if (granularity === 'Thang') {
+    return { key: `${year}-${month}`, label: `Th${month}/${year}` };
+  }
+  return { key: `${year}`, label: `${year}` };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export const ReportsAndAnalyticsPage: React.FC = () => {
-  const { currentUser, users, categories, orders, products, stockHistories } = useApp();
+  const { currentUser, users, categories, products, orders, stockHistories } = useApp();
   const navigate = useNavigate();
 
-  const initial30Days = useMemo(() => computeDefault30DayRange(orders), []);
   const [granularity, setGranularity] = useState<GranularityKey>('Ngay');
-  const [reportStartDate, setReportStartDate] = useState(initial30Days.start);
-  const [reportEndDate, setReportEndDate] = useState(initial30Days.end);
+  const [reportStartDate, setReportStartDate] = useState('');
+  const [reportEndDate, setReportEndDate] = useState('');
   const [bestSellerCategoryId, setBestSellerCategoryId] = useState('ALL');
   const [topN, setTopN] = useState<5 | 10 | 20>(5);
   const [deadStockCategoryId, setDeadStockCategoryId] = useState('ALL');
   const [rightPanelMode, setRightPanelMode] = useState<'BEST_SELLERS' | 'STOCK'>('BEST_SELLERS');
   const [deadStockDays, setDeadStockDays] = useState<30 | 60 | 90>(30);
+
+  // UC-62 Print Dialog state
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printReportType, setPrintReportType] = useState<PrintReportType>('tong-quan');
+  const [printError, setPrintError] = useState<string | null>(null);
 
   const dateRangeError =
     reportStartDate && reportEndDate && reportStartDate > reportEndDate
@@ -109,168 +133,91 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
     [products]
   );
 
-  // UC-58: SoSanPhamSapHetHang (stock > 0 && stock <= minStockThreshold)
-  const lowStockCount = useMemo(
-    () =>
-      activeProducts.filter(
-        (p) => p.stock > 0 && p.stock <= p.minStockThreshold
-      ).length,
-    [activeProducts]
-  );
-
-  const ordersInRange = useMemo(() => {
+  const filteredOrders = useMemo(() => {
     if (dateRangeError) return [];
+    const startMs = reportStartDate ? new Date(`${reportStartDate}T00:00:00`).getTime() : null;
+    const endMs = reportEndDate ? new Date(`${reportEndDate}T23:59:59.999`).getTime() : null;
     return orders.filter((o) => {
-      const day = o.createdAt.slice(0, 10);
-      if (reportStartDate && day < reportStartDate) return false;
-      if (reportEndDate && day > reportEndDate) return false;
+      const t = new Date(o.createdAt).getTime();
+      if (startMs !== null && t < startMs) return false;
+      if (endMs !== null && t > endMs) return false;
       return true;
     });
   }, [orders, reportStartDate, reportEndDate, dateRangeError]);
 
-  const newCustomersCount = useMemo(() => {
-    const customers = users.filter((u) => u.role === 'KhachHang');
-    if (dateRangeError) return 0;
-    if (!reportStartDate && !reportEndDate) {
-      return customers.length;
-    }
-    return customers.filter((u) => {
-      const day = u.createdAt.slice(0, 10);
-      if (reportStartDate && day < reportStartDate) return false;
-      if (reportEndDate && day > reportEndDate) return false;
-      return true;
-    }).length;
-  }, [users, reportStartDate, reportEndDate, dateRangeError]);
-
   const completedOrders = useMemo(
-    () => ordersInRange.filter((o) => o.status === 'HoanThanh'),
-    [ordersInRange]
+    () => filteredOrders.filter((o) => o.status === 'HoanThanh'),
+    [filteredOrders]
   );
+
+  const orderStatusBreakdown: { status: OrderStatus; count: number }[] = useMemo(() => {
+    const counts: Record<OrderStatus, number> = {
+      ChoXacNhan: 0,
+      DaXacNhan: 0,
+      DangChuanBi: 0,
+      DangGiao: 0,
+      HoanThanh: 0,
+      DaHuy: 0,
+    };
+    filteredOrders.forEach((o) => {
+      counts[o.status] = (counts[o.status] || 0) + 1;
+    });
+    return (
+      [
+        'ChoXacNhan',
+        'DaXacNhan',
+        'DangChuanBi',
+        'DangGiao',
+        'HoanThanh',
+        'DaHuy',
+      ] as OrderStatus[]
+    ).map((status) => ({ status, count: counts[status] }));
+  }, [filteredOrders]);
 
   const totalRevenue = useMemo(
     () => completedOrders.reduce((sum, o) => sum + o.totalAmount, 0),
     [completedOrders]
   );
 
-  const orderStatusBreakdown = useMemo(() => {
-    return ALL_STATUSES.map((st) => ({
-      status: st,
-      meta: ORDER_STATUS_META[st],
-      count: ordersInRange.filter((o) => o.status === st).length,
-    }));
-  }, [ordersInRange]);
+  const totalOrders = filteredOrders.length;
+  const completedOrdersCount = completedOrders.length;
 
-  // Best-selling products calculation (UC-60)
-  const bestSellers = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        productId: string;
-        categoryId: string;
-        code: string;
-        name: string;
-        price: number;
-        soldQty: number;
-        revenue: number;
-      }
-    >();
+  const newCustomersCount = useMemo(() => {
+    if (dateRangeError) return 0;
+    const startMs = reportStartDate ? new Date(`${reportStartDate}T00:00:00`).getTime() : null;
+    const endMs = reportEndDate ? new Date(`${reportEndDate}T23:59:59.999`).getTime() : null;
+    return users.filter((u) => {
+      if (u.role !== 'KhachHang') return false;
+      const t = new Date(u.createdAt).getTime();
+      if (startMs !== null && t < startMs) return false;
+      if (endMs !== null && t > endMs) return false;
+      return true;
+    }).length;
+  }, [users, reportStartDate, reportEndDate, dateRangeError]);
 
-    activeProducts
-      .filter((p) => bestSellerCategoryId === 'ALL' || p.categoryId === bestSellerCategoryId)
-      .forEach((p) => {
-        map.set(p.id, {
-          productId: p.id,
-          categoryId: p.categoryId,
-          code: p.code,
-          name: p.name,
-          price: p.price,
-          soldQty: 0,
-          revenue: 0,
-        });
-      });
+  const lowStockCount = useMemo(
+    () => activeProducts.filter((p) => p.stock <= p.minStockThreshold).length,
+    [activeProducts]
+  );
 
-    ordersInRange
-      .filter((o) => o.status !== 'DaHuy')
-      .forEach((order) => {
-        order.items.forEach((item) => {
-          const entry = map.get(item.productId);
-          if (entry) {
-            entry.soldQty += item.quantity;
-            entry.revenue += item.priceAtOrder * item.quantity;
-          }
-        });
-      });
-
-    return Array.from(map.values()).sort((a, b) => b.soldQty - a.soldQty);
-  }, [activeProducts, ordersInRange, bestSellerCategoryId]);
-
-  // Slow-moving / Dead-stock products calculation (UC-61: strictly daysUnsold >= deadStockDays)
-  const deadStockItems = useMemo(() => {
-    const refNow = new Date('2026-11-10T12:00:00Z').getTime();
-    return activeProducts
-      .filter(
-        (p) =>
-          p.stock > 0 &&
-          (deadStockCategoryId === 'ALL' || p.categoryId === deadStockCategoryId)
-      )
-      .map((p) => {
-        const lastDate = p.lastSoldAt ? new Date(p.lastSoldAt).getTime() : new Date(p.createdAt).getTime();
-        const daysUnsold = Math.max(0, Math.floor((refNow - lastDate) / (1000 * 60 * 60 * 24)));
-        return {
-          ...p,
-          daysUnsold,
-          tiedCapital: p.stock * p.price,
-        };
-      })
-      .filter((p) => p.daysUnsold >= deadStockDays)
-      .sort((a, b) => b.daysUnsold - a.daysUnsold);
-  }, [activeProducts, deadStockDays, deadStockCategoryId]);
-
-  const topSeller = bestSellers[0];
-
-  // UC-59 (MAJ-01): Dynamic revenue chart series aggregated from completedOrders in selected date range
+  // UC-59: Revenue series grouped by granularity
   const revenueSeries = useMemo(() => {
-    const buckets = new Map<string, { key: string; label: string; value: number }>();
-
-    completedOrders.forEach((order) => {
-      const dt = new Date(order.createdAt);
-      if (Number.isNaN(dt.getTime())) return;
-
-      let key = '';
-      let label = '';
-      if (granularity === 'Ngay') {
-        const yyyy = dt.getFullYear();
-        const mm = String(dt.getMonth() + 1).padStart(2, '0');
-        const dd = String(dt.getDate()).padStart(2, '0');
-        key = `${yyyy}-${mm}-${dd}`;
-        label = `${dd}/${mm}`;
-      } else if (granularity === 'Tuan') {
-        const wk = getIsoWeekKey(dt);
-        key = wk.key;
-        label = wk.label;
-      } else if (granularity === 'Thang') {
-        const yyyy = dt.getFullYear();
-        const mm = String(dt.getMonth() + 1).padStart(2, '0');
-        key = `${yyyy}-${mm}`;
-        label = `T${mm}/${String(yyyy).slice(-2)}`;
-      } else {
-        const yyyy = String(dt.getFullYear());
-        key = yyyy;
-        label = yyyy;
-      }
-
-      const existing = buckets.get(key);
+    const bucketMap = new Map<string, { label: string; value: number; orders: number }>();
+    completedOrders.forEach((o) => {
+      const { key, label } = getBucketKey(o.createdAt, granularity);
+      const existing = bucketMap.get(key);
       if (existing) {
-        existing.value += order.totalAmount;
+        existing.value += o.totalAmount;
+        existing.orders += 1;
       } else {
-        buckets.set(key, { key, label, value: order.totalAmount });
+        bucketMap.set(key, { label, value: o.totalAmount, orders: 1 });
       }
     });
-
-    return Array.from(buckets.values()).sort((a, b) => a.key.localeCompare(b.key));
+    return Array.from(bucketMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, v]) => v);
   }, [completedOrders, granularity]);
 
-  // UC-59: Peak (Max) and Lowest (Min) revenue period callouts from real series
   const { maxRevenuePoint, minRevenuePoint } = useMemo(() => {
     if (revenueSeries.length === 0) {
       return { maxRevenuePoint: null, minRevenuePoint: null };
@@ -284,15 +231,200 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
     return { maxRevenuePoint: maxPt, minRevenuePoint: minPt };
   }, [revenueSeries]);
 
-  // UC-62 1a: Block PDF print when selected range has no report data
-  const hasNoReportData =
-    Boolean(dateRangeError) ||
-    (ordersInRange.length === 0 && deadStockItems.length === 0);
+  // UC-60: Best-selling products
+  const bestSellers = useMemo(() => {
+    const stats = new Map<
+      string,
+      {
+        sanPhamId: string;
+        maSanPham: string;
+        tenSanPham: string;
+        soLuongBan: number;
+        doanhThu: number;
+      }
+    >();
+
+    completedOrders.forEach((o) => {
+      o.items.forEach((item) => {
+        const prod = products.find((p) => p.id === item.productId);
+        if (
+          bestSellerCategoryId !== 'ALL' &&
+          prod?.categoryId !== bestSellerCategoryId
+        ) {
+          return;
+        }
+        const lineTotal = item.priceAtOrder * item.quantity;
+        const cur = stats.get(item.productId);
+        if (cur) {
+          cur.soLuongBan += item.quantity;
+          cur.doanhThu += lineTotal;
+        } else {
+          stats.set(item.productId, {
+            sanPhamId: item.productId,
+            maSanPham: prod?.code || item.productId,
+            tenSanPham: prod?.name || item.productName,
+            soLuongBan: item.quantity,
+            doanhThu: lineTotal,
+          });
+        }
+      });
+    });
+
+    return Array.from(stats.values())
+      .sort((a, b) => b.soLuongBan - a.soLuongBan || b.doanhThu - a.doanhThu)
+      .slice(0, topN)
+      .map((item, idx) => ({ ...item, thuHang: idx + 1 }));
+  }, [completedOrders, products, bestSellerCategoryId, topN]);
+
+  // UC-61: Slow-moving / dead-stock products
+  const deadStockItems = useMemo(() => {
+    const nowMs = Date.now();
+    return activeProducts
+      .filter((p) => p.stock > 0)
+      .filter((p) => deadStockCategoryId === 'ALL' || p.categoryId === deadStockCategoryId)
+      .map((p) => {
+        const refDate = p.lastSoldAt || p.createdAt;
+        const daysIdle = Math.max(
+          0,
+          Math.floor((nowMs - new Date(refDate).getTime()) / (24 * 60 * 60 * 1000))
+        );
+        return {
+          sanPhamId: p.id,
+          maSanPham: p.code,
+          tenSanPham: p.name,
+          soLuongTon: p.stock,
+          giaTriTon: p.stock * p.price,
+          ngayBanGanNhat: p.lastSoldAt,
+          soNgayTon: daysIdle,
+        };
+      })
+      .filter((item) => item.soNgayTon >= deadStockDays)
+      .sort((a, b) => b.soNgayTon - a.soNgayTon);
+  }, [activeProducts, deadStockCategoryId, deadStockDays]);
+
+  const topSeller = bestSellers[0];
 
   const reportPeriodLabel =
     reportStartDate || reportEndDate
       ? `${reportStartDate || '...'} → ${reportEndDate || '...'}`
       : 'Toàn bộ thời gian';
+
+  // UC-62: Generate printable HTML report in browser
+  const handlePrintReport = () => {
+    if (dateRangeError) {
+      setPrintError(dateRangeError);
+      return;
+    }
+    setPrintError(null);
+
+    const opt = PRINT_REPORT_OPTIONS.find((o) => o.id === printReportType)!;
+    const printedAt = formatDateTime(new Date().toISOString());
+    let bodyHtml = '';
+
+    if (printReportType === 'tong-quan') {
+      const statusRows = orderStatusBreakdown
+        .map(
+          (s) =>
+            `<tr><td>${escapeHtml(ORDER_STATUS_META[s.status].label)}</td><td style="text-align:right;font-weight:600">${s.count}</td></tr>`
+        )
+        .join('');
+      bodyHtml = `
+        <div class="kpi-grid">
+          <div class="kpi"><div class="label">Tổng doanh thu</div><div class="val">${escapeHtml(formatVND(totalRevenue))}</div></div>
+          <div class="kpi"><div class="label">Tổng đơn hàng</div><div class="val">${totalOrders} (${completedOrdersCount} hoàn thành)</div></div>
+          <div class="kpi"><div class="label">Khách hàng mới</div><div class="val">${newCustomersCount}</div></div>
+          <div class="kpi"><div class="label">Sắp hết hàng</div><div class="val">${lowStockCount}</div></div>
+        </div>
+        <h3>Phân bổ trạng thái đơn hàng</h3>
+        <table><thead><tr><th>Trạng thái</th><th style="text-align:right">Số lượng</th></tr></thead><tbody>${statusRows}</tbody></table>
+      `;
+    } else if (printReportType === 'doanh-thu') {
+      const rows =
+        revenueSeries.length === 0
+          ? '<tr><td colspan="3" style="text-align:center;color:#71717a">Chưa có dữ liệu doanh thu trong kỳ chọn.</td></tr>'
+          : revenueSeries
+              .map(
+                (pt) =>
+                  `<tr><td>${escapeHtml(pt.label)}</td><td style="text-align:right">${pt.orders}</td><td style="text-align:right;font-weight:600">${escapeHtml(formatVND(pt.value))}</td></tr>`
+              )
+              .join('');
+      bodyHtml = `
+        <p><strong>Đơn vị nhóm:</strong> ${escapeHtml(GRANULARITY_LABELS[granularity])} · <strong>Tổng doanh thu:</strong> ${escapeHtml(formatVND(totalRevenue))}</p>
+        <table><thead><tr><th>Mốc thời gian</th><th style="text-align:right">Số đơn hoàn thành</th><th style="text-align:right">Doanh thu</th></tr></thead><tbody>${rows}</tbody></table>
+      `;
+    } else if (printReportType === 'ban-chay') {
+      const rows =
+        bestSellers.length === 0
+          ? '<tr><td colspan="5" style="text-align:center;color:#71717a">Chưa có dữ liệu sản phẩm bán chạy.</td></tr>'
+          : bestSellers
+              .map(
+                (item) =>
+                  `<tr><td>#${item.thuHang}</td><td>${escapeHtml(item.maSanPham)}</td><td>${escapeHtml(item.tenSanPham)}</td><td style="text-align:right">${item.soLuongBan}</td><td style="text-align:right;font-weight:600">${escapeHtml(formatVND(item.doanhThu))}</td></tr>`
+              )
+              .join('');
+      bodyHtml = `
+        <table><thead><tr><th>Hạng</th><th>Mã SP</th><th>Tên sản phẩm</th><th style="text-align:right">Đã bán</th><th style="text-align:right">Doanh thu</th></tr></thead><tbody>${rows}</tbody></table>
+      `;
+    } else {
+      const rows =
+        deadStockItems.length === 0
+          ? `<tr><td colspan="5" style="text-align:center;color:#71717a">Không có sản phẩm tồn đọng từ ${deadStockDays} ngày trở lên.</td></tr>`
+          : deadStockItems
+              .map(
+                (item) =>
+                  `<tr><td>${escapeHtml(item.maSanPham)}</td><td>${escapeHtml(item.tenSanPham)}</td><td style="text-align:right">${item.soLuongTon}</td><td style="text-align:right">${escapeHtml(formatVND(item.giaTriTon))}</td><td style="text-align:right">${item.soNgayTon} ngày</td></tr>`
+              )
+              .join('');
+      bodyHtml = `
+        <table><thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th style="text-align:right">Tồn kho</th><th style="text-align:right">Giá trị tồn</th><th style="text-align:right">Số ngày chưa bán</th></tr></thead><tbody>${rows}</tbody></table>
+      `;
+    }
+
+    const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(opt.label)} - HCShop</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #18181b; padding: 32px; line-height: 1.5; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    h3 { margin: 20px 0 8px; font-size: 14px; }
+    .meta { font-size: 12px; color: #52525b; margin-bottom: 20px; border-bottom: 1px solid #e4e4e7; padding-bottom: 12px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
+    .kpi { border: 1px solid #e4e4e7; border-radius: 10px; padding: 12px; }
+    .kpi .label { font-size: 11px; color: #71717a; }
+    .kpi .val { font-size: 18px; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    th, td { border: 1px solid #e4e4e7; padding: 8px 10px; text-align: left; }
+    th { background: #f4f4f5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>HCShop — ${escapeHtml(opt.label)}</h1>
+  <div class="meta">
+    Kỳ báo cáo: <strong>${escapeHtml(reportPeriodLabel)}</strong> · Người lập: <strong>${escapeHtml(currentUser?.fullName || 'Quản lý')}</strong> · Thời điểm in: ${escapeHtml(printedAt)}
+  </div>
+  ${bodyHtml}
+</body>
+</html>`;
+
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      setPrintError(
+        'Trình duyệt đang chặn cửa sổ bật lên (pop-up). Vui lòng cho phép pop-up rồi bấm In lại.'
+      );
+      return;
+    }
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      printWin.print();
+    }, 250);
+    setShowPrintModal(false);
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -324,11 +456,14 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowPrintModal(true)}
+            onClick={() => {
+              setPrintError(null);
+              setShowPrintModal(true);
+            }}
             className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-white transition-colors"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Xuất báo cáo</span>
+            <span>In báo cáo</span>
           </button>
           <button
             type="button"
@@ -341,7 +476,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Custom Date Range Filter (default 30 days per UC-58) & 6-Status Order Breakdown */}
+      {/* Custom Date Range Filter & 6-Status Order Breakdown */}
       <div className="bg-white rounded-2xl border border-zinc-200/70 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -364,7 +499,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const range = computeDefault30DayRange(orders);
+                const range = computeDefault30DayRange();
                 setReportStartDate(range.start);
                 setReportEndDate(range.end);
               }}
@@ -381,7 +516,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
                 }}
                 className="h-8 px-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 font-medium"
               >
-                Toàn bộ thời gian
+                Tất cả
               </button>
             )}
           </div>
@@ -394,18 +529,21 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           <span className="text-[11px] font-medium text-zinc-400 mr-1">
             Phân bổ trạng thái đơn:
           </span>
-          {orderStatusBreakdown.map((item) => (
-            <span
-              key={item.status}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${item.meta.badgeClass}`}
-            >
-              {item.meta.label}: {item.count}
-            </span>
-          ))}
+          {orderStatusBreakdown.map((item) => {
+            const meta = ORDER_STATUS_META[item.status];
+            return (
+              <span
+                key={item.status}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${meta.badgeClass}`}
+              >
+                {meta.label}: {item.count}
+              </span>
+            );
+          })}
         </div>
       </div>
 
-      {/* 6 KPI Cards (UC-58 incl. TongKhachHangMoi & SoSanPhamSapHetHang — 2-row layout prevents truncation per MAJ-02) */}
+      {/* 6 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <div className="bg-white rounded-2xl border border-zinc-200/70 p-4 flex flex-col justify-between min-h-[112px]">
           <div className="flex items-center justify-between gap-2">
@@ -423,11 +561,11 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-500">Tổng đơn hàng</span>
             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 whitespace-nowrap shrink-0">
-              {completedOrders.length} hoàn thành
+              {completedOrdersCount} hoàn thành
             </span>
           </div>
           <div className="text-2xl font-bold text-zinc-900 whitespace-nowrap">
-            {ordersInRange.length}
+            {totalOrders}
           </div>
         </div>
 
@@ -458,14 +596,14 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-zinc-200/70 p-4 flex flex-col justify-between min-h-[112px]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-500 truncate">
-              Bán chạy · {topSeller?.code || 'N/A'}
+              Bán chạy · {topSeller?.maSanPham || 'N/A'}
             </span>
             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 whitespace-nowrap shrink-0">
               Đã bán
             </span>
           </div>
           <div className="text-2xl font-bold text-zinc-900 whitespace-nowrap">
-            {topSeller?.soldQty || 0}
+            {topSeller?.soLuongBan || 0}
           </div>
         </div>
 
@@ -484,7 +622,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
 
       {/* Middle Section: Revenue Chart (UC-59) + Right Ranking List (UC-60) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Cols: Dynamic Revenue Chart Card with Ngày/Tuần/Tháng/Năm & Max/Min callouts */}
+        {/* Left 7 Cols: Dynamic Revenue Chart Card */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/70 p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold text-zinc-900">
@@ -515,7 +653,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
                 {formatVND(totalRevenue)}
               </p>
               <p className="text-xs text-zinc-500 font-medium">
-                {completedOrders.length} đơn hoàn thành · nhóm theo{' '}
+                {completedOrdersCount} đơn hoàn thành · nhóm theo{' '}
                 {GRANULARITY_LABELS[granularity].toLowerCase()}
               </p>
             </div>
@@ -584,7 +722,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right 5 Cols: Best Sellers (Top 5/10/20 + Rank) / Stock Holdings */}
+        {/* Right 5 Cols: Best Sellers (UC-60) / Stock Holdings */}
         <div className="lg:col-span-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2">
@@ -595,7 +733,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
               </h3>
               <span className="text-xs text-zinc-400">
                 {rightPanelMode === 'BEST_SELLERS'
-                  ? Math.min(topN, bestSellers.length)
+                  ? bestSellers.length
                   : activeProducts.length}
               </span>
             </div>
@@ -659,8 +797,13 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           </div>
 
           <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-            {rightPanelMode === 'BEST_SELLERS'
-              ? bestSellers.slice(0, topN).map((item, idx) => {
+            {rightPanelMode === 'BEST_SELLERS' ? (
+              bestSellers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-400 bg-white rounded-2xl border border-zinc-200/60">
+                  Chưa có dữ liệu sản phẩm bán chạy trong kỳ chọn.
+                </div>
+              ) : (
+                bestSellers.map((item, idx) => {
                   const colors = [
                     'from-amber-200 to-orange-400',
                     'from-sky-200 to-blue-500',
@@ -670,7 +813,7 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
                   ];
                   return (
                     <div
-                      key={item.productId}
+                      key={item.sanPhamId}
                       className="flex items-center justify-between py-1.5 px-1"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -679,75 +822,78 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
                             colors[idx % colors.length]
                           } shrink-0 flex items-center justify-center text-[11px] font-bold text-zinc-900/80`}
                         >
-                          #{idx + 1}
+                          #{item.thuHang || idx + 1}
                         </div>
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-zinc-900 truncate">
-                            {item.code}
+                            {item.maSanPham}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate">
-                            {item.name}
+                            {item.tenSanPham}
                           </p>
                         </div>
                       </div>
 
                       <div className="text-right shrink-0">
                         <p className="text-xs font-semibold text-zinc-900">
-                          {formatVND(item.revenue || item.price)}
+                          {formatVND(item.doanhThu)}
                         </p>
                         <p className="text-[11px] font-medium text-emerald-600">
-                          Đã bán: {item.soldQty}
+                          Đã bán: {item.soLuongBan}
                         </p>
                       </div>
                     </div>
                   );
                 })
-              : activeProducts.slice(0, 5).map((item, idx) => {
-                  const colors = [
-                    'from-amber-200 to-orange-400',
-                    'from-sky-200 to-blue-500',
-                    'from-zinc-200 to-zinc-500',
-                    'from-yellow-200 to-amber-500',
-                    'from-purple-200 to-indigo-500',
-                  ];
-                  const isLow = item.stock <= item.minStockThreshold;
+              )
+            ) : (
+              activeProducts.slice(0, 5).map((item, idx) => {
+                const colors = [
+                  'from-amber-200 to-orange-400',
+                  'from-sky-200 to-blue-500',
+                  'from-zinc-200 to-zinc-500',
+                  'from-yellow-200 to-amber-500',
+                  'from-purple-200 to-indigo-500',
+                ];
+                const isLow = item.stock <= item.minStockThreshold;
 
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between py-1.5 px-1"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-8 h-8 rounded-full bg-gradient-to-tr ${
-                            colors[idx % colors.length]
-                          } shrink-0`}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-zinc-900 truncate">
-                            {item.code}
-                          </p>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            {item.name}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <p className="text-xs font-semibold text-zinc-900">
-                          {formatVND(item.price)}
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between py-1.5 px-1"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-full bg-gradient-to-tr ${
+                          colors[idx % colors.length]
+                        } shrink-0`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-900 truncate">
+                          {item.code}
                         </p>
-                        <p
-                          className={`text-[11px] font-medium ${
-                            isLow ? 'text-rose-500' : 'text-emerald-600'
-                          }`}
-                        >
-                          {isLow ? `↓ Tồn: ${item.stock}` : `↑ Tồn: ${item.stock}`}
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {item.name}
                         </p>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-semibold text-zinc-900">
+                        {formatVND(item.price)}
+                      </p>
+                      <p
+                        className={`text-[11px] font-medium ${
+                          isLow ? 'text-rose-500' : 'text-emerald-600'
+                        }`}
+                      >
+                        {isLow ? `↓ Tồn: ${item.stock}` : `↑ Tồn: ${item.stock}`}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
 
           <button
@@ -820,25 +966,25 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
             ) : (
               deadStockItems.map((item) => (
                 <div
-                  key={item.id}
+                  key={item.sanPhamId}
                   className="grid grid-cols-12 items-center px-5 py-3.5 text-xs"
                 >
                   <div className="col-span-4">
-                    <p className="font-semibold text-zinc-900">{item.name}</p>
-                    <p className="text-[11px] font-mono text-zinc-400">{item.code}</p>
+                    <p className="font-semibold text-zinc-900">{item.tenSanPham}</p>
+                    <p className="text-[11px] font-mono text-zinc-400">{item.maSanPham}</p>
                   </div>
                   <div className="col-span-2 font-semibold text-zinc-800">
-                    {item.stock} đơn vị
+                    {item.soLuongTon} đơn vị
                   </div>
                   <div className="col-span-2 font-medium text-zinc-800">
-                    {formatVND(item.tiedCapital)}
+                    {formatVND(item.giaTriTon)}
                   </div>
                   <div className="col-span-2 text-zinc-500 text-[11px]">
-                    {formatDate(item.lastSoldAt)}
+                    {item.ngayBanGanNhat ? formatDate(item.ngayBanGanNhat) : 'Chưa từng bán'}
                   </div>
                   <div className="col-span-2 text-right">
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-medium">
-                      {item.daysUnsold} ngày
+                      {item.soNgayTon} ngày
                     </span>
                   </div>
                 </div>
@@ -867,153 +1013,114 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
           </div>
 
           <div className="divide-y divide-zinc-100">
-            {stockHistories.slice(0, 6).map((sh) => {
-              const prod = products.find((p) => p.id === sh.productId);
-              const isPositive = sh.quantityChange > 0;
+            {stockHistories.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-zinc-400">
+                Chưa có lịch sử biến động kho.
+              </div>
+            ) : (
+              stockHistories.slice(0, 6).map((sh) => {
+                const prod = products.find((p) => p.id === sh.productId);
+                const isPositive = sh.quantityChange > 0;
 
-              return (
-                <div
-                  key={sh.id}
-                  className="grid grid-cols-12 items-center px-5 py-3.5 text-xs"
-                >
-                  <div className="col-span-3 font-mono text-zinc-600 truncate pr-2">
-                    {sh.id}
+                return (
+                  <div
+                    key={sh.id}
+                    className="grid grid-cols-12 items-center px-5 py-3.5 text-xs"
+                  >
+                    <div className="col-span-3 font-mono text-zinc-600 truncate pr-2">
+                      #{sh.id}
+                    </div>
+                    <div className="col-span-3">
+                      {isPositive ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[11px] font-medium">
+                          ↓ Nhập / Hoàn
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[11px] font-medium">
+                          <FileText className="w-3 h-3" /> Xuất / Giảm
+                        </span>
+                      )}
+                    </div>
+                    <div className="col-span-2 font-medium text-zinc-800">
+                      {prod?.code || sh.productId}
+                    </div>
+                    <div className="col-span-2">
+                      <p className="font-semibold text-zinc-900">
+                        {isPositive ? `+${sh.quantityChange}` : sh.quantityChange} đơn vị
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        Tồn sau: {sh.stockAfter}
+                      </p>
+                    </div>
+                    <div className="col-span-2 text-right text-zinc-400 text-[11px]">
+                      {formatDateTime(sh.createdAt)}
+                    </div>
                   </div>
-                  <div className="col-span-3">
-                    {isPositive ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[11px] font-medium">
-                        ↓ Nhập / Hoàn
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[11px] font-medium">
-                        <FileText className="w-3 h-3" /> Xuất / Giảm
-                      </span>
-                    )}
-                  </div>
-                  <div className="col-span-2 font-medium text-zinc-800">
-                    {prod?.code || sh.productId}
-                  </div>
-                  <div className="col-span-2">
-                    <p className="font-semibold text-zinc-900">
-                      {isPositive ? `+${sh.quantityChange}` : sh.quantityChange} đơn vị
-                    </p>
-                    <p className="text-[11px] text-zinc-400">
-                      Tồn sau: {sh.stockAfter}
-                    </p>
-                  </div>
-                  <div className="col-span-2 text-right text-zinc-400 text-[11px]">
-                    {formatDateTime(sh.createdAt)}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>
 
-      {/* Print / Export Executive Report Modal (UC-62) */}
+      {/* UC-62: Print Report Selector Modal */}
       {showPrintModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-zinc-200/80 max-w-2xl w-full p-6 sm:p-8 shadow-xl space-y-6 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b border-zinc-100 pb-4">
+          <div className="bg-white rounded-3xl border border-zinc-200/80 max-w-lg w-full p-6 shadow-xl space-y-5">
+            <div className="flex items-start justify-between border-b border-zinc-100 pb-3.5">
               <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  HCShop · Báo cáo Tổng hợp Kinh doanh & Tồn kho
-                </span>
-                <h2 className="text-lg font-bold text-zinc-900 mt-1">
-                  Báo cáo Kết quả Vận hành ({reportPeriodLabel})
+                <h2 className="text-base font-bold text-zinc-900">
+                  Chọn loại báo cáo cần in
                 </h2>
-                <p className="text-xs text-zinc-500">
-                  Ngày lập: {formatDateTime(new Date().toISOString())} · Người lập:{' '}
-                  {currentUser?.fullName || 'Quản lý'} · Kỳ biểu đồ:{' '}
-                  {GRANULARITY_LABELS[granularity]}
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Kỳ áp dụng: {reportPeriodLabel} · Đơn vị: {GRANULARITY_LABELS[granularity]} · Top {topN} · Tồn ≥ {deadStockDays} ngày
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPrintModal(false)}
-                className="no-print w-8 h-8 rounded-full bg-zinc-100 text-zinc-500 flex items-center justify-center"
+                className="w-8 h-8 rounded-full bg-zinc-100 text-zinc-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {hasNoReportData && (
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-start gap-2.5 text-xs text-amber-900">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">
-                    Không có dữ liệu để xuất báo cáo trong khoảng thời gian đã chọn.
-                  </p>
-                  <p className="text-amber-700 mt-0.5">
-                    Vui lòng điều chỉnh lại bộ lọc ngày trước khi in hoặc lưu PDF (UC-62).
-                  </p>
-                </div>
+            <div className="space-y-2">
+              {PRINT_REPORT_OPTIONS.map((opt) => {
+                const selected = printReportType === opt.id;
+                return (
+                  <label
+                    key={opt.id}
+                    className={`flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-zinc-900 bg-zinc-50'
+                        : 'border-zinc-200/80 hover:border-zinc-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="printReportType"
+                      checked={selected}
+                      onChange={() => setPrintReportType(opt.id)}
+                      className="mt-0.5 accent-zinc-900"
+                    />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-zinc-900">{opt.label}</p>
+                      <p className="text-[11px] text-zinc-500">{opt.desc}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {printError && (
+              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-start gap-2 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{printError}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-zinc-200/60">
-                <p className="text-zinc-500">Doanh thu hoàn tất</p>
-                <p className="text-sm font-bold text-zinc-900 mt-1">
-                  {formatVND(totalRevenue)}
-                </p>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-zinc-200/60">
-                <p className="text-zinc-500">Đơn hoàn thành / Tổng</p>
-                <p className="text-sm font-bold text-zinc-900 mt-1">
-                  {completedOrders.length} / {ordersInRange.length} đơn
-                </p>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-zinc-200/60">
-                <p className="text-zinc-500">Sắp hết hàng</p>
-                <p className="text-sm font-bold text-amber-700 mt-1">
-                  {lowStockCount} sản phẩm
-                </p>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-zinc-200/60">
-                <p className="text-zinc-500">SKU đang bán</p>
-                <p className="text-sm font-bold text-zinc-900 mt-1">
-                  {activeProducts.length} sản phẩm
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                Top {topN} sản phẩm dẫn đầu doanh số
-              </h4>
-              <table className="w-full text-xs border border-zinc-200/70 rounded-xl overflow-hidden">
-                <thead className="bg-zinc-50 text-zinc-500">
-                  <tr>
-                    <th className="py-2 px-3 text-left">Hạng</th>
-                    <th className="py-2 px-3 text-left">Mã SKU</th>
-                    <th className="py-2 px-3 text-left">Sản phẩm</th>
-                    <th className="py-2 px-3 text-right">SL bán</th>
-                    <th className="py-2 px-3 text-right">Doanh thu</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {bestSellers.slice(0, topN).map((b, idx) => (
-                    <tr key={b.productId}>
-                      <td className="py-2 px-3 font-semibold text-zinc-700">
-                        #{idx + 1}
-                      </td>
-                      <td className="py-2 px-3 font-mono">{b.code}</td>
-                      <td className="py-2 px-3 font-medium text-zinc-900">
-                        {b.name}
-                      </td>
-                      <td className="py-2 px-3 text-right">{b.soldQty}</td>
-                      <td className="py-2 px-3 text-right font-semibold">
-                        {formatVND(b.revenue)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="no-print flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowPrintModal(false)}
@@ -1023,12 +1130,12 @@ export const ReportsAndAnalyticsPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={hasNoReportData}
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold"
+                disabled={Boolean(dateRangeError)}
+                onClick={handlePrintReport}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>In báo cáo / Lưu PDF</span>
+                <span>Xem & In báo cáo</span>
               </button>
             </div>
           </div>

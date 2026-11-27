@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowUpDown, FolderSearch, Heart, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { AlertCircle, ArrowUpDown, Heart, Plus } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { PaginationBar } from '../../components/common/PaginationBar';
 import { formatVND } from '../../utils/formatters';
@@ -21,32 +21,22 @@ export const CatalogPage: React.FC = () => {
     toggleWishlist,
   } = useApp();
 
+  const isStaffOrAdmin =
+    currentUser?.role === 'NhanVien' || currentUser?.role === 'QuanLy';
+
   const navigate = useNavigate();
   const [sortBy, setSortBy] = useState<SortOption>('DEFAULT');
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
-  const [categorySearch, setCategorySearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const pageSize = 8;
 
-  // UC-12: Tìm kiếm danh mục sản phẩm (chỉ hiển thị danh mục đang bật & chưa xóa)
-  const visibleCategories = useMemo(
-    () => categories.filter((c) => c.isVisible && !c.isDeleted),
-    [categories]
-  );
-
-  const matchedCategories = useMemo(() => {
-    const q = categorySearch.trim().toLowerCase();
-    if (!q) return visibleCategories;
-    return visibleCategories.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q)
-    );
-  }, [visibleCategories, categorySearch]);
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategoryId, searchQuery]);
 
   const minPriceNum = minPrice.trim() !== '' ? Number(minPrice) : null;
   const maxPriceNum = maxPrice.trim() !== '' ? Number(maxPrice) : null;
@@ -117,36 +107,27 @@ export const CatalogPage: React.FC = () => {
     setTimeout(() => setToastMsg(null), 2500);
   };
 
-  const handleQuickAdd = (e: React.MouseEvent, productId: string) => {
+  const handleQuickAdd = async (e: React.MouseEvent, productId: string) => {
     e.stopPropagation();
-    const res = addToCart(productId, 1);
+    const res = await addToCart(productId, 1);
     showToast(res.message);
   };
 
-  const handleToggleWish = (e: React.MouseEvent, productId: string) => {
+  const handleToggleWish = async (e: React.MouseEvent, productId: string) => {
     e.stopPropagation();
-    const res = toggleWishlist(productId);
+    const res = await toggleWishlist(productId);
     showToast(res.message);
   };
 
   const handleClearFilters = () => {
     setSelectedCategoryId('ALL');
     setSearchQuery('');
-    setCategorySearch('');
     setOnlyInStock(false);
     setMinPrice('');
     setMaxPrice('');
     setSortBy('DEFAULT');
     setCurrentPage(1);
   };
-
-  const hasActiveFilters =
-    selectedCategoryId !== 'ALL' ||
-    Boolean(searchQuery.trim()) ||
-    Boolean(categorySearch.trim()) ||
-    onlyInStock ||
-    Boolean(minPrice.trim()) ||
-    Boolean(maxPrice.trim());
 
   return (
     <div className="space-y-6">
@@ -159,26 +140,10 @@ export const CatalogPage: React.FC = () => {
 
       {/* Heading + Minimal Filter/Sort Bar */}
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="text-[28px] font-bold text-zinc-900 tracking-tight leading-tight">
-              {currentUser ? `Xin chào, ${currentUser.fullName}` : 'Chào mừng đến với HCShop'}
-            </h1>
-            <div className="flex items-center gap-2 mt-0.5">
-              <p className="text-sm text-zinc-500">
-                {selectedCategory ? selectedCategory.name : 'Danh sách sản phẩm'}
-              </p>
-              {hasActiveFilters && (
-                <button
-                  onClick={handleClearFilters}
-                  className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline ml-1"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Xóa bộ lọc</span>
-                </button>
-              )}
-            </div>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <h1 className="text-[28px] font-bold text-zinc-900 tracking-tight leading-tight">
+            {selectedCategory ? selectedCategory.name : 'Danh sách sản phẩm'}
+          </h1>
 
           {/* Minimal Sort, Price Range (UC-17) & In-Stock Filter Pills */}
           <div className="flex flex-wrap items-center gap-2">
@@ -247,81 +212,6 @@ export const CatalogPage: React.FC = () => {
           </div>
         </div>
 
-        {/* UC-12: Tìm kiếm & chọn nhanh Danh mục sản phẩm (GET /api/danh-muc/tim-kiem) */}
-        <div className="bg-white rounded-2xl border border-zinc-200/70 p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
-          <div className="relative w-full sm:w-60 shrink-0">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              maxLength={100}
-              value={categorySearch}
-              onChange={(e) => setCategorySearch(e.target.value)}
-              placeholder="Tìm danh mục sản phẩm..."
-              aria-label="Tìm kiếm danh mục"
-              className="w-full h-8 pl-8 pr-7 rounded-full bg-[#f4f4f5] text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white border border-transparent focus:border-zinc-300"
-            />
-            {categorySearch && (
-              <button
-                type="button"
-                onClick={() => setCategorySearch('')}
-                aria-label="Xóa từ khóa danh mục"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
-            {!categorySearch.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategoryId('ALL');
-                  setCurrentPage(1);
-                }}
-                className={`h-7 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                  selectedCategoryId === 'ALL'
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
-                }`}
-              >
-                Tất cả danh mục
-              </button>
-            )}
-            {matchedCategories.length === 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 px-2">
-                <FolderSearch className="w-3.5 h-3.5" />
-                Không tìm thấy danh mục phù hợp với &ldquo;{categorySearch}&rdquo;
-              </span>
-            ) : (
-              matchedCategories.map((cat) => {
-                const count = products.filter(
-                  (p) => p.categoryId === cat.id && p.isVisible && !p.isDeleted
-                ).length;
-                const active = selectedCategoryId === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategoryId(cat.id);
-                      setCurrentPage(1);
-                    }}
-                    className={`h-7 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-zinc-900 text-white'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
-                    }`}
-                  >
-                    {cat.name} ({count})
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
         {priceRangeError && (
           <div className="flex items-center gap-2 text-xs text-rose-700 bg-rose-50 border border-rose-200/80 rounded-2xl px-4 py-2.5">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -358,39 +248,42 @@ export const CatalogPage: React.FC = () => {
               const isOutOfStock = product.stock <= 0;
 
               return (
-                <div
-                  key={product.id}
-                  onClick={() => navigate(`/product/${product.id}`)}
-                  className="bg-white rounded-2xl border border-zinc-200/70 overflow-hidden flex flex-col justify-between transition-all hover:border-zinc-300 cursor-pointer group"
-                >
+                  <div
+                      key={product.id}
+                      onClick={() => navigate(`/product/${product.id}`)}
+                      className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200/70 bg-white transition-all hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md"
+                  >
                   <div>
                     {/* Placeholder Thumbnail */}
-                    <div className="relative aspect-[5/4] bg-[#f1f5f9] overflow-hidden">
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      />
-                      <button
-                        onClick={(e) => handleToggleWish(e, product.id)}
-                        className={`absolute top-3 right-3 w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-                          isLiked
-                            ? 'bg-rose-50 text-rose-500'
-                            : 'bg-white text-zinc-700 hover:bg-zinc-50'
-                        }`}
-                        aria-label="Yêu thích"
-                      >
-                        <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
-                      </button>
+                    <div className="relative flex h-56 items-center justify-center overflow-hidden rounded-t-2xl bg-white">
+                        <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="h-full w-full object-contain p-2"
+                            loading="lazy"
+                        />
+
+                        {!isStaffOrAdmin && (
+                          <button
+                              onClick={(e) => handleToggleWish(e, product.id)}
+                              className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200/80 shadow-sm transition-colors ${isLiked
+                                      ? 'bg-rose-50 text-rose-500'
+                                      : 'bg-white/95 text-zinc-600 hover:bg-zinc-50'
+                                  }`}
+                              aria-label="Yêu thích"
+                          >
+                              <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
+                          </button>
+                        )}
                     </div>
 
                     {/* Card Content */}
                     <div className="px-4 pt-3.5 pb-2 space-y-1">
                       <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                        <span>{category?.name || 'Danh mục 02'}</span>
-                        <span className={isOutOfStock ? 'text-rose-500 font-medium' : ''}>
-                          {isOutOfStock ? 'Hết hàng' : `Tồn: ${product.stock}`}
-                        </span>
+                        <span>{category?.name || 'Sản phẩm'}</span>
+                        {isOutOfStock && (
+                          <span className="text-rose-500 font-medium">Hết hàng</span>
+                        )}
                       </div>
                       <h3 className="text-sm font-bold text-zinc-900 pt-0.5 group-hover:text-blue-600 transition-colors">
                         {product.name}
@@ -409,18 +302,20 @@ export const CatalogPage: React.FC = () => {
                       </span>
                     </div>
 
-                    <button
-                      disabled={isOutOfStock}
-                      onClick={(e) => handleQuickAdd(e, product.id)}
-                      className={`inline-flex items-center gap-1 h-8 px-3.5 rounded-full text-xs font-medium transition-colors ${
-                        isOutOfStock
-                          ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
-                          : 'bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800'
-                      }`}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{isOutOfStock ? 'Hết hàng' : 'Thêm'}</span>
-                    </button>
+                    {!isStaffOrAdmin && (
+                      <button
+                        disabled={isOutOfStock}
+                        onClick={(e) => handleQuickAdd(e, product.id)}
+                        className={`inline-flex items-center gap-1 h-8 px-3.5 rounded-full text-xs font-medium transition-colors ${
+                          isOutOfStock
+                            ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
+                            : 'bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isOutOfStock ? 'Hết hàng' : 'Thêm'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );

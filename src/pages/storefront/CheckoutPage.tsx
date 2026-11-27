@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -46,6 +46,12 @@ export const CheckoutPage: React.FC = () => {
   const [selectedAddressId, setSelectedAddressId] = useState<string>(
     defaultAddr?.id || ''
   );
+
+  useEffect(() => {
+    if (!selectedAddressId && defaultAddr?.id) {
+      setSelectedAddressId(defaultAddr.id);
+    }
+  }, [selectedAddressId, defaultAddr?.id]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('KhiNhanHang');
 
   // Voucher state (UC-35)
@@ -93,6 +99,7 @@ export const CheckoutPage: React.FC = () => {
 
   // Checkout Error, Price-Change (UC-37 2b), Online Payment Retry (UC-37 6a) & Success State
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [showPriceChangeModal, setShowPriceChangeModal] = useState(false);
   const [priceChangeConfirmed, setPriceChangeConfirmed] = useState(false);
@@ -108,10 +115,11 @@ export const CheckoutPage: React.FC = () => {
       })
       .filter(
         (item) =>
+          item.isAvailable !== false &&
           item.product &&
           item.product.isVisible &&
           !item.product.isDeleted &&
-          item.product.stock > 0
+          item.product.stock >= item.quantity
       );
   }, [cart, products]);
 
@@ -136,12 +144,29 @@ export const CheckoutPage: React.FC = () => {
     );
   }, [availableCartItems]);
 
-  const discountResult = useMemo(() => {
-    if (!appliedVoucherCode) return { ok: false, discountAmount: 0, message: '' };
-    return validateVoucherCode(appliedVoucherCode, subtotal);
-  }, [appliedVoucherCode, subtotal, validateVoucherCode]);
+  const [appliedDiscountAmount, setAppliedDiscountAmount] = useState<number>(0);
 
-  const discountAmount = discountResult.ok ? discountResult.discountAmount : 0;
+  useEffect(() => {
+    if (!appliedVoucherCode || subtotal <= 0) {
+      setAppliedDiscountAmount(0);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const res = await validateVoucherCode(appliedVoucherCode, subtotal);
+      if (cancelled) return;
+      if (res.ok) {
+        setAppliedDiscountAmount(res.discountAmount);
+      } else {
+        setAppliedDiscountAmount(0);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedVoucherCode, subtotal]);
+
+  const discountAmount = appliedDiscountAmount;
   const totalAmount = Math.max(0, subtotal - discountAmount);
   const isCodDisabled = subtotal > 20000000; // UC-36 1a
 
@@ -216,6 +241,15 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
+  if (currentUser && currentUser.role !== 'KhachHang') {
+    return (
+      <Navigate
+        to={currentUser.role === 'NhanVien' ? '/portal/orders' : '/portal'}
+        replace
+      />
+    );
+  }
+
   // UC-40 1a: Giỏ hàng trống
   if (availableCartItems.length === 0) {
     return (
@@ -238,29 +272,33 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
-  const handleApplyVoucher = (codeToApply?: string) => {
+  const handleApplyVoucher = async (codeToApply?: string) => {
     const targetCode = codeToApply ?? voucherInput;
-    const res = validateVoucherCode(targetCode, subtotal);
-    if (res.ok && res.voucher) {
-      setAppliedVoucherCode(res.voucher.code);
-      setVoucherInput(res.voucher.code);
+    const res = await validateVoucherCode(targetCode, subtotal);
+    if (res.ok) {
+      const finalCode = res.voucher?.code || targetCode.trim().toUpperCase();
+      setAppliedVoucherCode(finalCode);
+      setVoucherInput(finalCode);
+      setAppliedDiscountAmount(res.discountAmount);
       setVoucherFeedback({ ok: true, text: res.message });
     } else {
       setAppliedVoucherCode(undefined);
+      setAppliedDiscountAmount(0);
       setVoucherFeedback({ ok: false, text: res.message });
     }
   };
 
   const handleRemoveVoucher = () => {
     setAppliedVoucherCode(undefined);
+    setAppliedDiscountAmount(0);
     setVoucherInput('');
     setVoucherFeedback(null);
   };
 
-  const handleSaveNewAddress = (e: React.FormEvent) => {
+  const handleSaveNewAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddressError(null);
-    const res = addShippingAddress({
+    const res = await addShippingAddress({
       recipientName,
       phone,
       province,
@@ -275,33 +313,43 @@ export const CheckoutPage: React.FC = () => {
     }
     setSelectedAddressId(res.address.id);
     setShowAddAddress(false);
-    setDistrict('');
-    setWard('');
     setDetailAddress('');
   };
 
   const effectivePaymentMethod: PaymentMethod =
     isCodDisabled && paymentMethod === 'KhiNhanHang' ? 'ChuyenKhoan' : paymentMethod;
 
-  const executePlaceOrder = (overrideMethod?: PaymentMethod) => {
+  const executePlaceOrder = async (overrideMethod?: PaymentMethod) => {
+    if (isPlacingOrder) return;
     setCheckoutError(null);
-    const res = placeOrder({
-      addressId: selectedAddressId,
-      paymentMethod: overrideMethod || effectivePaymentMethod,
-      voucherCode: appliedVoucherCode,
-    });
+    setIsPlacingOrder(true);
+    try {
+      const res = await placeOrder({
+        addressId: selectedAddressId,
+        paymentMethod: overrideMethod || effectivePaymentMethod,
+        voucherCode: appliedVoucherCode,
+      });
 
-    if (!res.ok || !res.order) {
-      setCheckoutError(res.message);
+      if (!res.ok || !res.order) {
+        setCheckoutError(res.message);
+        setPaymentGatewayState('IDLE');
+        return;
+      }
       setPaymentGatewayState('IDLE');
-      return;
+      setPlacedOrder(res.order);
+    } finally {
+      setIsPlacingOrder(false);
     }
-    setPaymentGatewayState('IDLE');
-    setPlacedOrder(res.order);
   };
 
   const handleConfirmOrder = () => {
+    if (isPlacingOrder) return;
     setCheckoutError(null);
+    if (!selectedAddressId) {
+      setCheckoutError('Vui lòng thêm và chọn địa chỉ nhận hàng trước khi đặt hàng.');
+      setShowAddAddress(true);
+      return;
+    }
     // UC-37 2b: Yêu cầu xác nhận lại tổng tiền nếu giá sản phẩm đã thay đổi
     if (priceChangedItems.length > 0 && !priceChangeConfirmed) {
       setShowPriceChangeModal(true);
@@ -312,7 +360,7 @@ export const CheckoutPage: React.FC = () => {
       setPaymentGatewayState('AWAITING');
       return;
     }
-    executePlaceOrder();
+    void executePlaceOrder();
   };
 
   return (
@@ -401,8 +449,8 @@ export const CheckoutPage: React.FC = () => {
                     className="h-9 px-3 rounded-lg bg-white border border-zinc-200/80 focus:outline-none focus:border-zinc-400"
                   />
                   <input
-                    type="text"
-                    maxLength={10}
+                    type="tel"
+                    maxLength={15}
                     placeholder="Số điện thoại *"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
@@ -483,7 +531,7 @@ export const CheckoutPage: React.FC = () => {
                   Bạn chưa có địa chỉ nhận hàng nào.
                 </p>
                 <p className="text-[11px] text-zinc-500">
-                  Vui lòng thêm địa chỉ giao hàng để tiếp tục hoàn tất đơn hàng (UC-34).
+                  Vui lòng thêm địa chỉ giao hàng để tiếp tục hoàn tất đơn hàng.
                 </p>
                 <button
                   type="button"
@@ -820,15 +868,16 @@ export const CheckoutPage: React.FC = () => {
           <button
             type="button"
             disabled={
-              selectedAddressObj
+              isPlacingOrder ||
+              (selectedAddressObj
                 ? !isAddressInDeliveryZone(
                     selectedAddressObj.province,
                     selectedAddressObj.district
                   )
-                : false
+                : false)
             }
             onClick={handleConfirmOrder}
-            className={`w-full h-10 rounded-full text-xs font-semibold transition-colors ${
+            className={`w-full h-10 rounded-full text-xs font-semibold transition-colors disabled:opacity-50 ${
               selectedAddressObj &&
               !isAddressInDeliveryZone(
                 selectedAddressObj.province,
@@ -838,7 +887,7 @@ export const CheckoutPage: React.FC = () => {
                 : 'bg-zinc-900 hover:bg-zinc-800 text-white'
             }`}
           >
-            Xác nhận đặt hàng
+            {isPlacingOrder ? 'Đang xử lý đơn hàng...' : 'Xác nhận đặt hàng'}
           </button>
         </div>
       </div>
@@ -952,17 +1001,18 @@ export const CheckoutPage: React.FC = () => {
                 <div className="flex flex-col gap-2">
                   <button
                     type="button"
+                    disabled={isPlacingOrder}
                     onClick={() => executePlaceOrder()}
-                    className="w-full h-10 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold"
+                    className="w-full h-10 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold disabled:opacity-50"
                   >
-                    Xác nhận đã thanh toán thành công
+                    {isPlacingOrder ? 'Đang tạo đơn hàng...' : 'Xác nhận đã thanh toán thành công'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentGatewayState('FAILED')}
-                    className="w-full h-9 rounded-full border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium"
+                    onClick={() => setPaymentGatewayState('IDLE')}
+                    className="w-full h-9 rounded-full border border-zinc-200 text-zinc-600 hover:bg-zinc-50 text-xs font-medium"
                   >
-                    Giả lập lỗi cổng thanh toán (UC-37 6a)
+                    Hủy
                   </button>
                 </div>
               </>

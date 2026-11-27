@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   Search,
   Lock,
@@ -37,6 +37,7 @@ export const AccountManagementPage: React.FC = () => {
     users,
     orders,
     accountLockHistories,
+    loadAccountLockHistory,
     toggleAccountLock,
   } = useApp();
 
@@ -56,6 +57,7 @@ export const AccountManagementPage: React.FC = () => {
   const [lockingUser, setLockingUser] = useState<User | null>(null);
   const [selectedReason, setSelectedReason] = useState(LOCK_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
+  const [isSubmittingLock, setIsSubmittingLock] = useState(false);
 
   // Lock History Modal State (UC-10, ISS-20)
   const [historyUser, setHistoryUser] = useState<User | null>(null);
@@ -109,21 +111,37 @@ export const AccountManagementPage: React.FC = () => {
     return accountLockHistories.filter((h) => h.userId === historyUser.id);
   }, [historyUser, accountLockHistories]);
 
-  const handleConfirmLock = (e: React.FormEvent) => {
+useEffect(() => {
+    const targetId = historyUser?.id || detailUser?.id;
+    if (targetId) {
+      void loadAccountLockHistory(targetId);
+    }
+  }, [historyUser, detailUser, loadAccountLockHistory]);
+
+  const handleConfirmLock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lockingUser) return;
+    if (!lockingUser || isSubmittingLock) return;
     const reason =
       selectedReason === 'Lý do khác' ? customReason.trim() : selectedReason;
-    const res = toggleAccountLock(lockingUser.id, reason);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setLockingUser(null);
-      setCustomReason('');
+    if (reason.length < 3) {
+      setFeedback({ ok: false, text: 'Vui lòng nhập lý do khóa tối thiểu 3 ký tự.' });
+      return;
+    }
+    setIsSubmittingLock(true);
+    try {
+      const res = await toggleAccountLock(lockingUser.id, reason);
+      setFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setLockingUser(null);
+        setCustomReason('');
+      }
+    } finally {
+      setIsSubmittingLock(false);
     }
   };
 
-  const handleUnlock = (user: User) => {
-    const res = toggleAccountLock(user.id);
+  const handleUnlock = async (user: User) => {
+    const res = await toggleAccountLock(user.id);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
@@ -358,7 +376,7 @@ export const AccountManagementPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setDetailUser(user)}
-                          title="Xem chi tiết tài khoản (UC-08)"
+                          title="Xem chi tiết tài khoản"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-[11px] font-medium whitespace-nowrap transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5 shrink-0" />
@@ -607,9 +625,10 @@ export const AccountManagementPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                disabled={isSubmittingLock}
+                className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
               >
-                Xác nhận khóa
+                {isSubmittingLock ? 'Đang xử lý...' : 'Xác nhận khóa'}
               </button>
             </div>
           </form>

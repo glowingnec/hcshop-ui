@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -29,12 +29,19 @@ export const ProductDetailPage: React.FC = () => {
     orders,
     reviews,
     wishlistProductIds,
+    loadProductDetail,
     addToCart,
     toggleWishlist,
     submitReview,
     deleteReview,
     toggleReviewLike,
   } = useApp();
+
+  useEffect(() => {
+    if (id) {
+      void loadProductDetail(id);
+    }
+  }, [id, loadProductDetail]);
 
   const product = products.find((p) => p.id === id && p.isVisible && !p.isDeleted);
 
@@ -174,9 +181,9 @@ export const ProductDetailPage: React.FC = () => {
     setIsWritingReview(true);
   };
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = submitReview(
+    const res = await submitReview(
       product.id,
       ratingInput,
       commentInput,
@@ -191,8 +198,8 @@ export const ProductDetailPage: React.FC = () => {
     showToast(res.message);
   };
 
-  const handleConfirmDelete = (reviewId: string) => {
-    const res = deleteReview(reviewId);
+  const handleConfirmDelete = async (reviewId: string) => {
+    const res = await deleteReview(reviewId);
     setConfirmDeleteReviewId(null);
     showToast(res.message);
   };
@@ -219,26 +226,29 @@ export const ProductDetailPage: React.FC = () => {
       <div className="bg-white rounded-2xl border border-zinc-200/70 p-6 lg:p-8 grid grid-cols-1 md:grid-cols-12 gap-8">
         {/* Left 6 Cols: Placeholder Image */}
         <div className="md:col-span-6">
-          <div className="relative aspect-[5/4] rounded-2xl bg-[#f1f5f9] overflow-hidden border border-zinc-100">
+                  <div className="relative flex h-[360px] items-center justify-center overflow-hidden rounded-2xl border border-zinc-100 bg-white p-4 sm:h-[420px]">
             <img
               src={product.imageUrl}
               alt={product.name}
-              className="w-full h-full object-cover"
+              className="block h-full w-full object-contain"
+              loading="eager"
             />
-            <button
-              onClick={() => {
-                const res = toggleWishlist(product.id);
-                showToast(res.message);
-              }}
-              className={`absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-sm ${
-                isLiked
-                  ? 'bg-rose-50 text-rose-500'
-                  : 'bg-white text-zinc-700 hover:bg-zinc-50'
-              }`}
-              aria-label="Yêu thích"
-            >
-              <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
-            </button>
+            {currentUser?.role !== 'NhanVien' && currentUser?.role !== 'QuanLy' && (
+              <button
+                onClick={async () => {
+                  const res = await toggleWishlist(product.id);
+                  showToast(res.message);
+                }}
+                className={`absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-sm ${
+                  isLiked
+                    ? 'bg-rose-50 text-rose-500'
+                    : 'bg-white text-zinc-700 hover:bg-zinc-50'
+                }`}
+                aria-label="Yêu thích"
+              >
+                <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -283,46 +293,48 @@ export const ProductDetailPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Quantity Selector & Add to Cart (UC-30) */}
-          <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center rounded-full border border-zinc-200/80 bg-zinc-50/60 h-10 px-1.5">
+          {/* Quantity Selector & Add to Cart (hidden for Staff/Admin) */}
+          {currentUser?.role !== 'NhanVien' && currentUser?.role !== 'QuanLy' && (
+            <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center rounded-full border border-zinc-200/80 bg-zinc-50/60 h-10 px-1.5">
+                <button
+                  type="button"
+                  disabled={isOutOfStock || quantity <= 1}
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-600 hover:bg-white disabled:opacity-40 transition-colors"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-9 text-center text-xs font-semibold text-zinc-900">
+                  {isOutOfStock ? 0 : quantity}
+                </span>
+                <button
+                  type="button"
+                  disabled={isOutOfStock || quantity >= product.stock}
+                  onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-600 hover:bg-white disabled:opacity-40 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
               <button
-                type="button"
-                disabled={isOutOfStock || quantity <= 1}
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-600 hover:bg-white disabled:opacity-40 transition-colors"
+                disabled={isOutOfStock}
+                onClick={async () => {
+                  const res = await addToCart(product.id, quantity);
+                  showToast(res.message);
+                }}
+                className={`flex-1 h-10 px-5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
+                  isOutOfStock
+                    ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
+                    : 'bg-zinc-900 hover:bg-zinc-800 text-white'
+                }`}
               >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <span className="w-9 text-center text-xs font-semibold text-zinc-900">
-                {isOutOfStock ? 0 : quantity}
-              </span>
-              <button
-                type="button"
-                disabled={isOutOfStock || quantity >= product.stock}
-                onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-600 hover:bg-white disabled:opacity-40 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>{isOutOfStock ? 'Tạm hết hàng' : 'Thêm vào giỏ hàng'}</span>
               </button>
             </div>
-
-            <button
-              disabled={isOutOfStock}
-              onClick={() => {
-                const res = addToCart(product.id, quantity);
-                showToast(res.message);
-              }}
-              className={`flex-1 h-10 px-5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
-                isOutOfStock
-                  ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
-                  : 'bg-zinc-900 hover:bg-zinc-800 text-white'
-              }`}
-            >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>{isOutOfStock ? 'Tạm hết hàng' : 'Thêm vào giỏ hàng'}</span>
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
@@ -462,11 +474,12 @@ export const ProductDetailPage: React.FC = () => {
 
             <ImageUploadField
               multiple
+              uploadFolder="reviews"
               label="Hình ảnh thực tế (tùy chọn)"
               values={reviewImages}
               onChange={setReviewImages}
-              maxFiles={4}
-              helperText="Tối đa 4 ảnh (.JPG, .PNG, .WEBP, mỗi ảnh ≤ 5MB)"
+              maxFiles={1}
+              helperText="Tối đa 1 ảnh (.JPG, .PNG, .WEBP, ≤ 5MB)"
             />
 
             {reviewError && (
@@ -552,8 +565,8 @@ export const ProductDetailPage: React.FC = () => {
                     {/* Like / Edit / Delete Actions (UC-54, UC-55, UC-56) */}
                     <div className="flex items-center gap-1.5">
                       <button
-                        onClick={() => {
-                          const res = toggleReviewLike(rev.id);
+                        onClick={async () => {
+                          const res = await toggleReviewLike(rev.id);
                           showToast(res.message);
                         }}
                         className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors ${
@@ -662,18 +675,19 @@ export const ProductDetailPage: React.FC = () => {
                 setQuantity(1);
                 navigate(`/product/${item.id}`);
               }}
-              className="bg-white rounded-2xl border border-zinc-200/70 overflow-hidden cursor-pointer hover:border-zinc-300 transition-colors"
+                  className="group cursor-pointer overflow-hidden rounded-2xl border border-zinc-200/70 bg-white transition-all hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md"
             >
-              <div className="aspect-[5/4] bg-[#f1f5f9]">
+                  <div className="relative flex h-44 items-center justify-center overflow-hidden rounded-t-2xl bg-white p-2 sm:h-48">
                 <img
                   src={item.imageUrl}
                   alt={item.name}
-                  className="w-full h-full object-cover"
+                  className="block h-full w-full object-contain"
+                  loading="lazy"
                 />
               </div>
-              <div className="p-3.5 space-y-1">
-                <h3 className="text-xs font-bold text-zinc-900">{item.name}</h3>
-                <p className="text-xs font-semibold text-zinc-700">
+                  <div className="space-y-1 border-t border-zinc-100 p-3.5">
+                      <h3 className="line-clamp-2 text-xs font-bold text-zinc-900 transition-colors group-hover:text-blue-600">{item.name}</h3>
+                      <p className="text-xs font-semibold text-zinc-700">
                   {formatVND(item.price)}
                 </p>
               </div>

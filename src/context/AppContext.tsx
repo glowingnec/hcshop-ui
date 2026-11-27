@@ -39,6 +39,8 @@ interface VoucherValidationResult {
 }
 
 interface AppContextType {
+  isBootstrapping: boolean;
+  apiConnectionError: string | null;
   currentUser: User | null;
   users: User[];
   accountLockHistories: AccountLockHistory[];
@@ -59,6 +61,10 @@ interface AppContextType {
   setSelectedCategoryId: (id: string) => void;
   switchDemoRole: (roleOrGuest: UserRole | 'GUEST') => void;
   resetDemoData: () => void;
+  refreshAllData: () => Promise<void>;
+  loadProductDetail: (productId: string) => Promise<Product | null>;
+  loadOrderDetail: (orderId: string) => Promise<Order | null>;
+  loadAccountLockHistory: (userId: string) => Promise<AccountLockHistory[]>;
 
   // Cart & Wishlist (UC-29..33)
   addToCart: (productId: string, quantity?: number) => { ok: boolean; message: string };
@@ -110,12 +116,14 @@ interface AppContextType {
   ) => {
     ok: boolean;
     user?: User;
+    accountIdentifier?: string;
     securityQuestion?: string;
     isLockedOut?: boolean;
     message: string;
   };
   resetPasswordBySecurityAnswer: (params: {
-    userId: string;
+    accountIdentifier?: string;
+    userId?: string;
     answer: string;
     newPassword: string;
     confirmPassword: string;
@@ -1289,18 +1297,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return {
       ok: true,
       user,
+      accountIdentifier: user.id,
       securityQuestion: user.securityQuestion,
       message: 'Đã xác thực thông tin tài khoản.',
     };
   };
 
   const resetPasswordBySecurityAnswer = (params: {
-    userId: string;
+    accountIdentifier?: string;
+    userId?: string;
     answer: string;
     newPassword: string;
     confirmPassword: string;
   }) => {
-    const user = users.find((u) => u.id === params.userId);
+    const targetId = params.accountIdentifier || params.userId;
+    const user = users.find((u) => u.id === targetId);
     if (!user || !user.securityAnswerHash) {
       return { ok: false, message: 'Yêu cầu khôi phục không hợp lệ.' };
     }
@@ -2330,9 +2341,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const refreshAllData = async () => {};
+
+  const loadProductDetail = async (productId: string) =>
+    products.find((p) => p.id === productId) ?? null;
+
+  const loadOrderDetail = async (orderId: string) =>
+    orders.find((o) => o.id === orderId) ?? null;
+
+  const loadAccountLockHistory = async (userId: string) =>
+    accountLockHistories.filter((h) => h.userId === userId);
+
   return (
     <AppContext.Provider
       value={{
+        isBootstrapping: false,
+        apiConnectionError: null,
         currentUser,
         users,
         accountLockHistories,
@@ -2351,6 +2375,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedCategoryId,
         switchDemoRole,
         resetDemoData,
+        refreshAllData,
+        loadProductDetail,
+        loadOrderDetail,
+        loadAccountLockHistory,
         addToCart,
         updateCartQuantity,
         removeFromCart,
